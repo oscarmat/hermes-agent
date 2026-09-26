@@ -465,8 +465,16 @@ def build_profile_secret_scope(hermes_home: Path, *, process_home: Optional[bool
     by default it is ``_is_process_home``, where that path leads now. *template_env* is what the process's
     own profile's ``.env`` templates resolve against in place of the live process env, its dotenv output
     already peeled back (``env_loader.dotenv_lookup_from``); a process-global key keeps the live env's value,
-    as ``get_secret`` reads that key from ``os.environ``, and a line naming one sees that value."""
-    secrets = load_env_file(Path(hermes_home) / ".env")
+    as ``get_secret`` reads that key from ``os.environ``, and a line naming one sees that value.
+
+    Install-wide ``shared.env`` is read first and ``<home>/.env`` goes on top, mirroring
+    ``load_hermes_dotenv()``'s precedence: a routed profile under the multiplex gateway never runs that
+    loader, so without this a shared.env-only value (MATRIX_HOMESERVER, ...) is invisible to every profile
+    but the one the process itself was launched as."""
+    hermes_home = Path(hermes_home)
+    from hermes_cli.env_loader import _shared_env_path
+    secrets = load_env_file(_shared_env_path(hermes_home))
+    secrets.update(load_env_file(hermes_home / ".env"))
     # Launch-only keys are never profile secrets (#135200): get_secret consults
     # _is_global_env first, but direct scope.get readers (e.g. platform_gate_env
     # under multiplexing) do not — a planted .env entry would otherwise survive
@@ -477,7 +485,7 @@ def build_profile_secret_scope(hermes_home: Path, *, process_home: Optional[bool
     dotenv = dict(secrets)
     try:
         from hermes_cli.env_loader import get_secret_source_values
-        external_secrets = get_secret_source_values(Path(hermes_home))
+        external_secrets = get_secret_source_values(hermes_home)
     except Exception:
         external_secrets = {}
     secrets.update((k, v) for k, v in external_secrets.items() if not _is_global_env(k))
